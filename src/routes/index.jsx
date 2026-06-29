@@ -76,7 +76,7 @@ const navigation = {
   main: [
     { name: "Categorize Transactions", href: "/categorize" },
     { name: "Mapping Rules", href: "/mappingrules" },
-    { name: "GitHub", href: "https://github.com/heyjunlin/CategorizeOnce" },
+    { name: "GitHub", href: "https://github.com/whokin/CategorizeOnce" },
     { name: "Terms of Service", href: "/terms" },
   ],
 };
@@ -309,7 +309,16 @@ function HomePage() {
             </a>
           </p>
           <p className="mt-2 text-center text-sm/6 text-gray-500 dark:text-gray-500">
-            Forked and modified by his best friend Warren Ho Kin
+            An{" "}
+            <a
+              className="underline"
+              href="https://github.com/whokin/CategorizeOnce"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              enhanced fork
+            </a>{" "}
+            maintained by his best friend Warren Ho Kin
           </p>
         </div>
       </footer>
