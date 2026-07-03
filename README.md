@@ -1,5 +1,7 @@
 # CategorizeOnce - Automatically categorize transactions without giving away your data
 
+> **Note:** This is an enhanced fork of [heyjunlin/CategorizeOnce](https://github.com/heyjunlin/CategorizeOnce) by Junlin Shang, maintained by Warren Ho Kin and deployed at [categorizeonce.com](https://categorizeonce.com). It adds features not present in the original — see [Enhancements in this fork](#enhancements-in-this-fork) below.
+
 Tracking your money is a good habit, but categorizing each transaction is tedious, and people tend not to persist with boring tasks. CategorizeOnce is a client-side web app that remembers how you categorize each payer/payee, creating mapping rules and storing them in your browser's local storage.
 
 See it in action at https://categorizeonce.com.
@@ -9,6 +11,15 @@ See it in action at https://categorizeonce.com.
 - **Private**: process data locally; store mapping rules in the browser's local storage.
 - **Flexible**: work with any bank statement in CSV format.
 - **Subcategory**: use double colons to add subcategories, e.g., `Expense::Grocery`, `Income::Salary`, `Saving::Investment`.
+
+## Enhancements in this fork
+
+These features are added on top of the original CategorizeOnce:
+
+- **Header selection** via a raw CSV parsing mode, for statements with non-standard headers.
+- **Column exclusion** when importing a statement.
+- **Expanded categories** — additional default income, expense, and personal categories.
+- **Better mapping rules management** — sortable, filterable, and editable rules.
 
 ## Setup instructions
 

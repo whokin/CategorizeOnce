@@ -87,11 +87,11 @@ export default function Nav() {
               <div className="hidden items-center sm:flex">
                 <a
                   className="github-button"
-                  href="https://github.com/heyjunlin/CategorizeOnce"
+                  href="https://github.com/whokin/CategorizeOnce"
                   aria-label="View on GitHub"
                 >
                   <img
-                    src="https://img.shields.io/github/stars/heyjunlin/CategorizeOnce?style=social"
+                    src="https://img.shields.io/github/stars/whokin/CategorizeOnce?style=social"
                     alt="GitHub"
                   />
                 </a>

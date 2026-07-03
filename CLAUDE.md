@@ -62,3 +62,19 @@ Before suggesting a feature, consider how these apps solved the same problem and
 - `scripts/add-license-headers.js` — adds Apache 2.0 license headers to source files that are missing them
 
 All new `.jsx`/`.js` source files should include the Apache 2.0 license header block (see any existing file for the template).
+
+## Fork enhancements list (auto-maintained)
+
+This repo is an enhanced fork of `heyjunlin/CategorizeOnce`. The README has an
+`## Enhancements in this fork` section listing what differs from upstream. Keep
+it current as a side-effect of the work:
+
+- When you add a **user-facing feature or notable behavior change**, append a
+  bullet to that list, phrased in plain user language (what the user can now
+  *do*), not commit-speak.
+- When such a feature is **removed**, delete its bullet.
+- Do **not** log refactors, bug fixes, dependency bumps, styling, or other
+  internal changes — only things a user would notice.
+
+The website footer intentionally does **not** enumerate features (just says
+"enhanced fork"); the README list is the single source of truth for divergence.
