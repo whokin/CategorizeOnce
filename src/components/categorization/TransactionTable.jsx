@@ -16,13 +16,25 @@
 
 import CategoryCombobox from "./CategoryCombobox";
 import Notification from "../Notification";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Disclosure,
   DisclosureButton,
   DisclosurePanel,
 } from "@headlessui/react";
 import { MinusIcon, PlusIcon } from "@heroicons/react/24/outline";
+import {
+  DATE_FORMATS,
+  FORMAT_LABEL,
+  previewWith,
+  formatStats,
+  detectAuto,
+  effectiveType,
+  describe,
+  colIssue,
+  compareRows,
+} from "../../utils/columnSort";
+
 const defaultCategories = [
   "Income::Payroll",
   "Income::E-transfer received",
@@ -67,6 +79,217 @@ const defaultCategories = [
   "Other::RESP contributions",
 ];
 
+const UNCAT = " uncat"; // sentinel for the "(Uncategorized)" filter option
+
+function FunnelIcon({ className }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        fillRule="evenodd"
+        d="M2.628 1.601C5.028 1.206 7.49 1 10 1s4.973.206 7.372.601a.75.75 0 0 1 .628.74v2.288a2.25 2.25 0 0 1-.659 1.59l-4.682 4.683a2.25 2.25 0 0 0-.659 1.59v3.037c0 .684-.31 1.33-.844 1.757l-1.937 1.55A.75.75 0 0 1 7.5 18.25v-5.757a2.25 2.25 0 0 0-.659-1.591L2.16 6.22A2.25 2.25 0 0 1 1.5 4.63V2.34a.75.75 0 0 1 .628-.74Z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
+// Per-column "Sort as" menu. Rendered with fixed positioning so it escapes the
+// table's overflow-x-auto container (see prototype-sort.NOTES.md gotcha).
+function SortAsMenu({ col, rows, auto, override, onSort, onOverride, onClose, fixedStyle }) {
+  const eff = override && override.type !== "auto" ? override : auto;
+  const [tab, setTab] = useState(
+    eff.type === "number" ? "number" : eff.type.startsWith("date") ? "date" : "text",
+  );
+  const sample = rows.map((r) => r[col]).find((v) => v !== "" && v != null) ?? "—";
+  const isOverridden = override && override.type !== "auto";
+
+  return (
+    <>
+      <div className="fixed inset-0 z-30" onClick={onClose} />
+      <div
+        style={fixedStyle}
+        className="fixed z-40 w-80 rounded-lg border border-gray-200 bg-white p-3 text-left font-normal shadow-xl dark:border-white/15 dark:bg-gray-800"
+      >
+        <div className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+          {isOverridden ? "Set by you" : "Auto-detected"}:{" "}
+          <span className="font-semibold text-gray-800 dark:text-gray-200">
+            {describe(eff)}
+          </span>
+          {auto.type === "text" && !isOverridden && (
+            <div className="mt-1 text-amber-600 dark:text-amber-400">
+              Couldn’t recognize this column — sorting as plain text.
+            </div>
+          )}
+          {auto.type === "date-ambiguous" && !isOverridden && (
+            <div className="mt-1 text-amber-600 dark:text-amber-400">
+              Looks like a date but the order is ambiguous — pick one below.
+            </div>
+          )}
+        </div>
+
+        <div className="mb-2 flex gap-2">
+          <button
+            type="button"
+            className="flex-1 rounded-md bg-indigo-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            onClick={() => onSort(col, "asc")}
+          >
+            Sort ↑ asc
+          </button>
+          <button
+            type="button"
+            className="flex-1 rounded-md bg-indigo-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            onClick={() => onSort(col, "desc")}
+          >
+            Sort ↓ desc
+          </button>
+        </div>
+
+        <div className="mb-1 text-[11px] font-medium tracking-wide text-gray-400 uppercase">
+          Interpret as
+        </div>
+        <div className="mb-2 flex gap-1">
+          {["text", "number", "date"].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTab(t);
+                if (t !== "date") onOverride(col, { type: t });
+              }}
+              className={`flex-1 rounded-md border px-2 py-1 text-xs capitalize ${
+                tab === t
+                  ? "border-indigo-400 bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                  : "border-gray-200 text-gray-600 dark:border-white/15 dark:text-gray-300"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {tab === "date" && (
+          <div className="max-h-56 overflow-y-auto rounded-md border border-gray-100 dark:border-white/10">
+            {DATE_FORMATS.map((f) => {
+              const preview = previewWith(sample, f.id);
+              const stats = formatStats(rows, col, f.id);
+              const selected = eff.type === "date" && eff.dateFormat === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onOverride(col, { type: "date", dateFormat: f.id }, "asc")}
+                  className={`block w-full border-b border-gray-100 px-2.5 py-1.5 text-left last:border-0 hover:bg-indigo-50 dark:border-white/10 dark:hover:bg-white/5 ${
+                    selected ? "bg-indigo-50 dark:bg-indigo-950/50" : ""
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-gray-800 dark:text-gray-200">
+                      {f.label}
+                    </span>
+                    {stats.fail === 0 ? (
+                      <span className="rounded bg-emerald-100 px-1 text-[9px] text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300">
+                        all {stats.total} ✓
+                      </span>
+                    ) : stats.ok === 0 ? (
+                      <span className="rounded bg-gray-100 px-1 text-[9px] text-gray-500 dark:bg-gray-700">
+                        none match
+                      </span>
+                    ) : (
+                      <span className="rounded bg-amber-100 px-1 text-[9px] text-amber-700 dark:bg-amber-900 dark:text-amber-300">
+                        {stats.fail} can’t read
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-gray-500">
+                    {sample} →{" "}
+                    {preview ?? <span className="text-gray-400">can’t read</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+// Category filter dropdown. Fixed-positioned for the same overflow reason.
+function CatFilterPanel({
+  fixedStyle,
+  selectedCats,
+  toggleCat,
+  setSelectedCats,
+  catOptions,
+  catSearch,
+  setCatSearch,
+  onClose,
+}) {
+  return (
+    <>
+      <div className="fixed inset-0 z-30" onClick={onClose} />
+      <div
+        style={fixedStyle}
+        className="fixed z-40 w-72 rounded-lg border border-gray-200 bg-white p-2 text-left font-normal shadow-xl dark:border-white/15 dark:bg-gray-800"
+      >
+        <div className="mb-2 flex items-center gap-2">
+          <input
+            autoFocus
+            value={catSearch}
+            onChange={(e) => setCatSearch(e.target.value)}
+            placeholder="Search categories…"
+            className="w-full rounded-md border border-gray-300 px-2 py-1 text-sm dark:border-white/15 dark:bg-gray-900"
+          />
+          {selectedCats.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedCats([])}
+              className="shrink-0 text-xs text-indigo-600 hover:underline"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="max-h-64 overflow-y-auto">
+          <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-gray-50 dark:hover:bg-white/5">
+            <input
+              type="checkbox"
+              checked={selectedCats.includes(UNCAT)}
+              onChange={() => toggleCat(UNCAT)}
+            />
+            <span className="italic text-amber-700 dark:text-amber-400">
+              (Uncategorized)
+            </span>
+          </label>
+          {catOptions.map((c) => (
+            <label
+              key={c}
+              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-gray-50 dark:hover:bg-white/5"
+            >
+              <input
+                type="checkbox"
+                checked={selectedCats.includes(c)}
+                onChange={() => toggleCat(c)}
+              />
+              <span className="text-gray-700 dark:text-gray-200">{c}</span>
+            </label>
+          ))}
+          {catOptions.length === 0 && (
+            <div className="px-2 py-1 text-xs text-gray-400">
+              No matching categories
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
 export default function TransactionTable({
   csvData,
   csvColumns,
@@ -76,9 +299,18 @@ export default function TransactionTable({
   nextStep,
   setCsvData,
 }) {
-  // Initialize categories for combobox options.
   const [categories, setCategories] = useState(defaultCategories);
   const [showNotification, setShowNotification] = useState(false);
+
+  // sort / type-override / filter view state
+  const [sort, setSort] = useState(null); // { key, dir }
+  const [overrides, setOverrides] = useState({}); // col -> {type,...}
+  const [openMenu, setOpenMenu] = useState(null); // { col, top, left }
+  const [selectedCats, setSelectedCats] = useState([]); // [] = show all
+  const [catFilterOpen, setCatFilterOpen] = useState(false);
+  const [filterAnchor, setFilterAnchor] = useState(null); // { top, right }
+  const [catSearch, setCatSearch] = useState("");
+
   useEffect(
     function applyMappingRules() {
       if (identifier && mappingRules) {
@@ -109,7 +341,6 @@ export default function TransactionTable({
 
   function handleCategoryChange(expense_id, newCategory) {
     setCsvData((curCsvData) => {
-      // Use .map instead of .forEach because .map returns a new array so that React can detect changes
       return curCsvData.map((transaction) => {
         return {
           ...transaction,
@@ -123,7 +354,6 @@ export default function TransactionTable({
   }
 
   function handleSubmitCategorization() {
-    // check if all transactions are categorized
     const allCategorized = csvData.every(
       (transaction) => transaction["CO_category"],
     );
@@ -132,6 +362,101 @@ export default function TransactionTable({
       return;
     }
     nextStep();
+  }
+
+  // ---- derived view state -------------------------------------------------
+  const columns = csvColumns || [];
+
+  const autoMap = useMemo(() => {
+    const m = {};
+    for (const c of columns) m[c] = detectAuto(csvData || [], c);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [csvData, csvColumns]);
+
+  const effMap = useMemo(() => {
+    const m = {};
+    for (const c of columns) m[c] = effectiveType(c, overrides, autoMap);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overrides, autoMap, csvColumns]);
+
+  const uncategorizedCount = (csvData || []).filter(
+    (r) => !r.CO_category,
+  ).length;
+
+  const allCats = useMemo(
+    () =>
+      [...new Set((csvData || []).map((r) => r.CO_category).filter(Boolean))].sort(),
+    [csvData],
+  );
+  const catOptions = useMemo(
+    () =>
+      allCats.filter((c) => c.toLowerCase().includes(catSearch.toLowerCase())),
+    [allCats, catSearch],
+  );
+
+  const visible = useMemo(() => {
+    if (selectedCats.length === 0) return csvData || [];
+    return (csvData || []).filter((r) =>
+      selectedCats.includes(r.CO_category === "" ? UNCAT : r.CO_category),
+    );
+  }, [csvData, selectedCats]);
+
+  const sorted = useMemo(() => {
+    if (!sort) return visible;
+    const eff =
+      sort.key === "CO_category" ? { type: "text" } : effMap[sort.key];
+    const factor = sort.dir === "asc" ? 1 : -1;
+    return [...visible].sort((a, b) => compareRows(a, b, sort.key, eff, factor));
+  }, [visible, sort, effMap]);
+
+  const activeFail = useMemo(() => {
+    if (!sort || sort.key === "CO_category") return null;
+    const eff = effMap[sort.key];
+    if (!eff || eff.type !== "date" || !eff.dateFormat) return null;
+    const s = formatStats(csvData || [], sort.key, eff.dateFormat);
+    return s.fail > 0 ? { col: sort.key, ...s } : null;
+  }, [sort, effMap, csvData]);
+
+  // ---- handlers -----------------------------------------------------------
+  function toggleSort(col) {
+    setSort((s) =>
+      s?.key === col
+        ? { key: col, dir: s.dir === "asc" ? "desc" : "asc" }
+        : { key: col, dir: "asc" },
+    );
+  }
+  function openSortMenu(col, e) {
+    if (openMenu?.col === col) {
+      setOpenMenu(null);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    setOpenMenu({ col, top: r.bottom + 4, left: r.left });
+  }
+  function applySort(col, dir) {
+    setSort({ key: col, dir });
+    setOpenMenu(null);
+  }
+  function applyOverride(col, ov, sortDir) {
+    setOverrides((o) => ({ ...o, [col]: ov }));
+    if (sortDir) setSort({ key: col, dir: sortDir });
+    setOpenMenu(null);
+  }
+  function toggleCat(val) {
+    setSelectedCats((s) =>
+      s.includes(val) ? s.filter((x) => x !== val) : [...s, val],
+    );
+  }
+  function openFilter(e) {
+    if (catFilterOpen) {
+      setCatFilterOpen(false);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    setFilterAnchor({ top: r.bottom + 4, right: window.innerWidth - r.right });
+    setCatFilterOpen(true);
   }
 
   if (!csvColumns || !csvData) {
@@ -178,6 +503,49 @@ export default function TransactionTable({
           </p>
         </DisclosurePanel>
       </Disclosure>
+
+      {/* Status toolbar */}
+      <div className="mb-3 flex items-center gap-2 text-sm">
+        {uncategorizedCount > 0 ? (
+          <>
+            <span className="inline-block size-3 rounded-sm bg-amber-200 dark:bg-amber-800" />
+            <span className="text-gray-600 dark:text-gray-400">
+              <strong className="text-amber-700 dark:text-amber-400">
+                {uncategorizedCount}
+              </strong>{" "}
+              uncategorized — sort by{" "}
+              <strong>Category</strong> to float them to the top.
+            </span>
+          </>
+        ) : (
+          <span className="font-medium text-emerald-700 dark:text-emerald-400">
+            ✓ All {csvData.length} transactions categorized.
+          </span>
+        )}
+      </div>
+
+      {selectedCats.length > 0 && (
+        <div className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+          Showing <strong>{sorted.length}</strong> of {csvData.length} —{" "}
+          <button
+            type="button"
+            onClick={() => setSelectedCats([])}
+            className="text-indigo-600 hover:underline"
+          >
+            clear filter
+          </button>
+        </div>
+      )}
+
+      {activeFail && (
+        <div className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+          <strong>{activeFail.col}</strong>: {activeFail.fail} of{" "}
+          {activeFail.total} value(s) couldn’t be read as{" "}
+          {FORMAT_LABEL[effMap[activeFail.col].dateFormat]} and were sent to the
+          bottom.
+        </div>
+      )}
+
       {/* Transaction Table */}
       <div className="flow-root">
         <div className="-mx-4 -my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
@@ -185,48 +553,130 @@ export default function TransactionTable({
             <table className="relative min-w-full divide-y divide-gray-300 dark:divide-white/15">
               <thead>
                 <tr>
-                  {csvColumns.map((col_name) => (
-                    <th
-                      scope="col"
-                      key={col_name}
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-white"
-                    >
-                      {col_name}
-                    </th>
-                  ))}
-                  <th className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-white">
-                    Category
+                  {columns.map((col) => {
+                    const eff = effMap[col];
+                    const issue = colIssue(csvData, col, eff);
+                    const caretAlwaysVisible = !!issue || openMenu?.col === col;
+                    return (
+                      <th
+                        scope="col"
+                        key={col}
+                        className="group px-3 py-3.5 text-left text-sm font-semibold text-gray-900 select-none dark:text-white"
+                      >
+                        <span className="inline-flex items-center">
+                          <button
+                            type="button"
+                            className="inline-flex items-center hover:text-indigo-600"
+                            onClick={() => toggleSort(col)}
+                          >
+                            {col}
+                            {issue && (
+                              <span className="ml-1 rounded bg-amber-100 px-1 text-[9px] font-normal text-amber-700 dark:bg-amber-900 dark:text-amber-300">
+                                {issue.kind === "ambiguous"
+                                  ? "pick format"
+                                  : `${issue.fail} can’t read`}
+                              </span>
+                            )}
+                            {sort?.key === col ? (
+                              <span className="ml-1 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                                {sort.dir === "asc" ? "↑" : "↓"}
+                              </span>
+                            ) : (
+                              <span className="ml-1 text-xs opacity-25">↕</span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => openSortMenu(col, e)}
+                            className={`ml-1 rounded px-1 text-xs transition-opacity focus:opacity-100 focus:outline-none ${
+                              caretAlwaysVisible
+                                ? "opacity-100"
+                                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                            } ${
+                              issue?.kind === "ambiguous"
+                                ? "text-amber-600"
+                                : "text-gray-400 hover:text-indigo-600"
+                            }`}
+                            title="Sort as…"
+                          >
+                            ▾
+                          </button>
+                        </span>
+                      </th>
+                    );
+                  })}
+                  <th className="group px-3 py-3.5 text-left text-sm font-semibold text-gray-900 select-none dark:text-white">
+                    <span className="inline-flex items-center">
+                      <button
+                        type="button"
+                        className="inline-flex items-center hover:text-indigo-600"
+                        onClick={() => toggleSort("CO_category")}
+                        title="Sort ascending to float uncategorized to the top"
+                      >
+                        Category
+                        {sort?.key === "CO_category" ? (
+                          <span className="ml-1 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                            {sort.dir === "asc" ? "↑" : "↓"}
+                          </span>
+                        ) : (
+                          <span className="ml-1 text-xs opacity-25">↕</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openFilter}
+                        title="Filter by category"
+                        className={`ml-1 rounded p-0.5 ${
+                          selectedCats.length
+                            ? "text-indigo-600 dark:text-indigo-400"
+                            : "text-gray-400 hover:text-indigo-600"
+                        }`}
+                      >
+                        <FunnelIcon className="size-3.5" />
+                      </button>
+                    </span>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-white/10">
-                {csvData.map((row) => (
-                  <tr key={row["CO_id"]}>
-                    {csvColumns.map((col_name) => (
-                      <td
-                        key={col_name}
-                        className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400"
-                      >
-                        {row[col_name]}
+                {sorted.map((row) => {
+                  const uncategorized = !row["CO_category"];
+                  return (
+                    <tr
+                      key={row["CO_id"]}
+                      className={
+                        uncategorized
+                          ? "bg-amber-50 dark:bg-amber-950/30"
+                          : undefined
+                      }
+                    >
+                      {columns.map((col_name) => (
+                        <td
+                          key={col_name}
+                          className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400"
+                        >
+                          {row[col_name]}
+                        </td>
+                      ))}
+                      <td className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400">
+                        <CategoryCombobox
+                          categories={categories}
+                          prefilledCategory={row["CO_category"]}
+                          setCategories={setCategories}
+                          onCategoryChange={(category) =>
+                            handleCategoryChange(row["CO_id"], category)
+                          }
+                        />
                       </td>
-                    ))}
-                    <td className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400">
-                      <CategoryCombobox
-                        categories={categories}
-                        prefilledCategory={row["CO_category"]}
-                        setCategories={setCategories}
-                        onCategoryChange={(category) =>
-                          handleCategoryChange(row["CO_id"], category)
-                        }
-                      />
-                    </td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       </div>
+
       {/* Button Group */}
       <div className="mt-6 flex items-center justify-end gap-x-6">
         <button
@@ -243,6 +693,37 @@ export default function TransactionTable({
           Done
         </button>
       </div>
+
+      {/* Popovers (fixed-positioned, rendered outside the table flow) */}
+      {openMenu && (
+        <SortAsMenu
+          col={openMenu.col}
+          rows={csvData}
+          auto={autoMap[openMenu.col]}
+          override={overrides[openMenu.col]}
+          onSort={applySort}
+          onOverride={applyOverride}
+          onClose={() => setOpenMenu(null)}
+          fixedStyle={{ top: openMenu.top, left: openMenu.left }}
+        />
+      )}
+      {catFilterOpen && (
+        <CatFilterPanel
+          fixedStyle={
+            filterAnchor
+              ? { top: filterAnchor.top, right: filterAnchor.right }
+              : undefined
+          }
+          selectedCats={selectedCats}
+          toggleCat={toggleCat}
+          setSelectedCats={setSelectedCats}
+          catOptions={catOptions}
+          catSearch={catSearch}
+          setCatSearch={setCatSearch}
+          onClose={() => setCatFilterOpen(false)}
+        />
+      )}
+
       <Notification
         vibe="error"
         title="You have uncategorized transaction(s)"

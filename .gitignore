@@ -14,6 +14,12 @@ dist-ssr
 **/routeTree.gen.ts
 .vite/
 
+# Scratch / local test data
+tmp/
+
+# Playwright MCP verification artifacts
+.playwright-mcp/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
