@@ -23,6 +23,7 @@ These features are added on top of the original CategorizeOnce:
 - **Sortable columns** in the categorization table — sort by any column, with automatic number and date detection (and a per-column control to correct the type or pick a date format).
 - **Uncategorized highlighting** — uncategorized transactions are highlighted and counted, and sorting by Category floats them to the top so you can work through them quickly.
 - **Filter by category** — narrow the categorization table to one or more categories (or just the uncategorized ones) while reviewing.
+- **Resizable columns** in the categorization table — drag a column border to widen it, double-click to auto-fit it to its widest value, and hover any still-truncated value (including the category picker) to see it in full.
 
 ## Setup instructions
 

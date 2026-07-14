@@ -16,7 +16,7 @@
 
 import CategoryCombobox from "./CategoryCombobox";
 import Notification from "../Notification";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Disclosure,
   DisclosureButton,
@@ -80,6 +80,71 @@ const defaultCategories = [
 ];
 
 const UNCAT = " uncat"; // sentinel for the "(Uncategorized)" filter option
+
+const MIN_COL_WIDTH = 80;
+const DEFAULT_COL_WIDTH = 150;
+const DEFAULT_CATEGORY_COL_WIDTH = 220;
+
+function measureTextWidth(text, font) {
+  measureTextWidth._ctx =
+    measureTextWidth._ctx || document.createElement("canvas").getContext("2d");
+  measureTextWidth._ctx.font = font;
+  return measureTextWidth._ctx.measureText(text ?? "").width;
+}
+
+// Resize handle rendered at the right edge of a <th>. Drag to resize, double-
+// click to auto-fit the column to its widest current value.
+function ColumnResizeHandle({ col, active, onResizeStart, onAutoFit }) {
+  return (
+    <div
+      onMouseDown={(e) => onResizeStart(col, e.clientX)}
+      onDoubleClick={() => onAutoFit(col)}
+      title="Drag to resize · double-click to auto-fit"
+      className={`absolute top-0 right-0 h-full w-2 cursor-col-resize ${
+        active ? "bg-indigo-400" : "bg-transparent hover:bg-indigo-300"
+      }`}
+    />
+  );
+}
+
+// Truncates its text content and reports full text + position on hover so
+// the caller can show a tooltip, but only when the text is actually clipped.
+function TruncatedText({ text, onShow, onHide }) {
+  const ref = useRef(null);
+  function handleEnter() {
+    const el = ref.current;
+    if (el && el.scrollWidth > el.clientWidth) {
+      onShow(text, el.getBoundingClientRect());
+    }
+  }
+  return (
+    <div
+      ref={ref}
+      onMouseEnter={handleEnter}
+      onMouseLeave={onHide}
+      className="overflow-hidden text-ellipsis whitespace-nowrap"
+    >
+      {text}
+    </div>
+  );
+}
+
+// Same idea as TruncatedText, but measures the <input> inside a
+// CategoryCombobox rather than a plain text node.
+function TruncatedCategoryCell({ value, onShow, onHide, children }) {
+  const ref = useRef(null);
+  function handleEnter() {
+    const input = ref.current?.querySelector("input");
+    if (value && input && input.scrollWidth > input.clientWidth) {
+      onShow(value, input.getBoundingClientRect());
+    }
+  }
+  return (
+    <div ref={ref} onMouseEnter={handleEnter} onMouseLeave={onHide}>
+      {children}
+    </div>
+  );
+}
 
 function FunnelIcon({ className }) {
   return (
@@ -311,6 +376,61 @@ export default function TransactionTable({
   const [filterAnchor, setFilterAnchor] = useState(null); // { top, right }
   const [catSearch, setCatSearch] = useState("");
 
+  // column width state — keyed by column name, plus "CO_category" for the
+  // trailing Category column
+  const [colWidths, setColWidths] = useState(() => {
+    const w = {};
+    for (const c of csvColumns || []) w[c] = DEFAULT_COL_WIDTH;
+    w.CO_category = DEFAULT_CATEGORY_COL_WIDTH;
+    return w;
+  });
+  const [dragging, setDragging] = useState(null); // { col, startX, startWidth }
+  const [tooltip, setTooltip] = useState(null); // { text, top, left }
+
+  useEffect(
+    function backfillColumnWidths() {
+      setColWidths((w) => {
+        let changed = false;
+        const next = { ...w };
+        for (const c of csvColumns || []) {
+          if (next[c] == null) {
+            next[c] = DEFAULT_COL_WIDTH;
+            changed = true;
+          }
+        }
+        if (next.CO_category == null) {
+          next.CO_category = DEFAULT_CATEGORY_COL_WIDTH;
+          changed = true;
+        }
+        return changed ? next : w;
+      });
+    },
+    [csvColumns],
+  );
+
+  useEffect(
+    function handleColumnDrag() {
+      if (!dragging) return;
+      function onMove(e) {
+        const delta = e.clientX - dragging.startX;
+        setColWidths((w) => ({
+          ...w,
+          [dragging.col]: Math.max(MIN_COL_WIDTH, dragging.startWidth + delta),
+        }));
+      }
+      function onUp() {
+        setDragging(null);
+      }
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      return () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+    },
+    [dragging],
+  );
+
   useEffect(
     function applyMappingRules() {
       if (identifier && mappingRules) {
@@ -366,6 +486,11 @@ export default function TransactionTable({
 
   // ---- derived view state -------------------------------------------------
   const columns = csvColumns || [];
+  const allCols = useMemo(
+    () => [...columns, "CO_category"],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [csvColumns],
+  );
 
   const autoMap = useMemo(() => {
     const m = {};
@@ -457,6 +582,29 @@ export default function TransactionTable({
     const r = e.currentTarget.getBoundingClientRect();
     setFilterAnchor({ top: r.bottom + 4, right: window.innerWidth - r.right });
     setCatFilterOpen(true);
+  }
+  function startColumnResize(col, startX) {
+    setDragging({ col, startX, startWidth: colWidths[col] ?? DEFAULT_COL_WIDTH });
+  }
+  function autoFitColumn(col) {
+    const headerFont = "600 14px ui-sans-serif, system-ui, sans-serif";
+    const cellFont = "400 14px ui-sans-serif, system-ui, sans-serif";
+    let max = measureTextWidth(col === "CO_category" ? "Category" : col, headerFont);
+    for (const row of csvData || []) {
+      const val = col === "CO_category" ? row.CO_category : row[col];
+      max = Math.max(max, measureTextWidth(String(val ?? ""), cellFont));
+    }
+    const buffer = col === "CO_category" ? 64 : 32; // combobox chrome needs more room
+    setColWidths((w) => ({
+      ...w,
+      [col]: Math.min(480, Math.max(MIN_COL_WIDTH, Math.ceil(max) + buffer)),
+    }));
+  }
+  function showTooltip(text, rect) {
+    setTooltip({ text, top: rect.bottom + 6, left: rect.left });
+  }
+  function hideTooltip() {
+    setTooltip(null);
   }
 
   if (!csvColumns || !csvData) {
@@ -550,7 +698,21 @@ export default function TransactionTable({
       <div className="flow-root">
         <div className="-mx-4 -my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
           <div className="min-w-full px-6 align-middle sm:inline-block lg:px-8">
-            <table className="relative min-w-full divide-y divide-gray-300 dark:divide-white/15">
+            <table
+              className="relative divide-y divide-gray-300 dark:divide-white/15"
+              style={{
+                tableLayout: "fixed",
+                width: allCols.reduce(
+                  (sum, c) => sum + (colWidths[c] ?? DEFAULT_COL_WIDTH),
+                  0,
+                ),
+              }}
+            >
+              <colgroup>
+                {allCols.map((c) => (
+                  <col key={c} style={{ width: colWidths[c] ?? DEFAULT_COL_WIDTH }} />
+                ))}
+              </colgroup>
               <thead>
                 <tr>
                   {columns.map((col) => {
@@ -561,7 +723,7 @@ export default function TransactionTable({
                       <th
                         scope="col"
                         key={col}
-                        className="group px-3 py-3.5 text-left text-sm font-semibold text-gray-900 select-none dark:text-white"
+                        className="group relative overflow-hidden px-3 py-3.5 text-left text-sm font-semibold text-ellipsis whitespace-nowrap text-gray-900 select-none dark:text-white"
                       >
                         <span className="inline-flex items-center">
                           <button
@@ -602,10 +764,16 @@ export default function TransactionTable({
                             ▾
                           </button>
                         </span>
+                        <ColumnResizeHandle
+                          col={col}
+                          active={dragging?.col === col}
+                          onResizeStart={startColumnResize}
+                          onAutoFit={autoFitColumn}
+                        />
                       </th>
                     );
                   })}
-                  <th className="group px-3 py-3.5 text-left text-sm font-semibold text-gray-900 select-none dark:text-white">
+                  <th className="group relative overflow-hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 select-none dark:text-white">
                     <span className="inline-flex items-center">
                       <button
                         type="button"
@@ -635,6 +803,12 @@ export default function TransactionTable({
                         <FunnelIcon className="size-3.5" />
                       </button>
                     </span>
+                    <ColumnResizeHandle
+                      col="CO_category"
+                      active={dragging?.col === "CO_category"}
+                      onResizeStart={startColumnResize}
+                      onAutoFit={autoFitColumn}
+                    />
                   </th>
                 </tr>
               </thead>
@@ -653,20 +827,30 @@ export default function TransactionTable({
                       {columns.map((col_name) => (
                         <td
                           key={col_name}
-                          className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400"
+                          className="px-3 py-4 text-sm text-gray-500 dark:text-gray-400"
                         >
-                          {row[col_name]}
+                          <TruncatedText
+                            text={row[col_name]}
+                            onShow={showTooltip}
+                            onHide={hideTooltip}
+                          />
                         </td>
                       ))}
-                      <td className="px-3 py-4 text-sm whitespace-nowrap text-gray-500 dark:text-gray-400">
-                        <CategoryCombobox
-                          categories={categories}
-                          prefilledCategory={row["CO_category"]}
-                          setCategories={setCategories}
-                          onCategoryChange={(category) =>
-                            handleCategoryChange(row["CO_id"], category)
-                          }
-                        />
+                      <td className="px-3 py-4 text-sm text-gray-500 dark:text-gray-400">
+                        <TruncatedCategoryCell
+                          value={row["CO_category"]}
+                          onShow={showTooltip}
+                          onHide={hideTooltip}
+                        >
+                          <CategoryCombobox
+                            categories={categories}
+                            prefilledCategory={row["CO_category"]}
+                            setCategories={setCategories}
+                            onCategoryChange={(category) =>
+                              handleCategoryChange(row["CO_id"], category)
+                            }
+                          />
+                        </TruncatedCategoryCell>
                       </td>
                     </tr>
                   );
@@ -722,6 +906,14 @@ export default function TransactionTable({
           setCatSearch={setCatSearch}
           onClose={() => setCatFilterOpen(false)}
         />
+      )}
+      {tooltip && (
+        <div
+          style={{ top: tooltip.top, left: tooltip.left }}
+          className="fixed z-50 max-w-sm rounded-md bg-gray-900 px-2.5 py-1.5 text-xs text-white shadow-xl dark:bg-black"
+        >
+          {tooltip.text}
+        </div>
       )}
 
       <Notification
